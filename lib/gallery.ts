@@ -2,6 +2,13 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from "crypto"
 import { mkdir, readFile, rename, unlink, writeFile } from "fs/promises"
 import path from "path"
 import { z } from "zod"
+import {
+  deleteCloudApprovedGalleryImage,
+  getCloudApprovedGalleryImages,
+  getCloudQueuedGalleryImages,
+  isGalleryCloudMode,
+  moderateCloudGalleryImage,
+} from "@/lib/gallery-cloud"
 
 const maximumImageSize = 25 * 1024 * 1024
 const dailySubmissionLimit = 10
@@ -11,6 +18,7 @@ const queuedImageSchema = z
   .object({
     id: z.string().uuid(),
     filename: z.string().regex(/^[0-9a-f-]{36}\.(png|jpg)$/i),
+    blobPath: z.string().startsWith("gallery-pending/").optional(),
     caption: z.string().max(50),
     username: z.string().max(50).default(""),
     submittedAt: z.string().datetime(),
@@ -21,6 +29,7 @@ const approvedImageSchema = z
   .object({
     id: z.string().uuid(),
     filename: z.string().regex(/^\d+-[0-9a-f-]{36}\.(png|jpg)$/i),
+    blobPath: z.string().startsWith("gallery-pending/").optional(),
     caption: z.string().max(50),
     username: z.string().max(50).default(""),
     approvedAt: z.string().datetime(),
@@ -95,10 +104,35 @@ export function hashSubmitterAddress(address: string): string {
 }
 
 export async function getQueuedGalleryImages(): Promise<QueuedGalleryImage[]> {
+  if (isGalleryCloudMode()) {
+    return (await getCloudQueuedGalleryImages()).map((image) => ({
+      id: image.id,
+      filename: image.filename,
+      blobPath: image.blobPath,
+      caption: image.caption,
+      username: image.username,
+      submittedAt: image.submittedAt,
+    }))
+  }
   return (await readStore()).pending
 }
 
 export async function getApprovedGalleryImages(): Promise<ApprovedGalleryImage[]> {
+  if (isGalleryCloudMode()) {
+    return (await getCloudApprovedGalleryImages()).map((image) => {
+      if (!image.approvedAt) {
+        throw new Error(`Approved gallery image "${image.id}" has no approval date.`)
+      }
+      return {
+        id: image.id,
+        filename: image.filename,
+        blobPath: image.blobPath,
+        caption: image.caption,
+        username: image.username,
+        approvedAt: image.approvedAt,
+      }
+    })
+  }
   return (await readStore()).approved
 }
 
@@ -181,6 +215,9 @@ export async function moderateGalleryImage(input: {
   caption?: string
   username?: string
 }): Promise<{ warning?: string }> {
+  if (isGalleryCloudMode()) {
+    return moderateCloudGalleryImage(input)
+  }
   return withStoreLock(async () => {
     const store = await readStore()
     const index = store.pending.findIndex((image) => image.id === input.id)
@@ -242,6 +279,9 @@ export async function moderateGalleryImage(input: {
 export async function deleteApprovedGalleryImage(
   id: string,
 ): Promise<{ warning?: string }> {
+  if (isGalleryCloudMode()) {
+    return deleteCloudApprovedGalleryImage(id)
+  }
   return withStoreLock(async () => {
     const store = await readStore()
     const image = store.approved.find((approved) => approved.id === id)

@@ -4,6 +4,11 @@ import {
   getPendingGalleryImagePath,
   isValidGalleryPreviewToken,
 } from "@/lib/gallery"
+import {
+  createCloudGalleryReadUrl,
+  getCloudGalleryBlobPath,
+  isGalleryCloudMode,
+} from "@/lib/gallery-cloud"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -19,6 +24,21 @@ export async function GET(
   }
 
   try {
+    if (isGalleryCloudMode()) {
+      const blobPath = await getCloudGalleryBlobPath(id, "pending")
+      if (!blobPath) {
+        return NextResponse.json({ error: "Submission not found." }, { status: 404 })
+      }
+      const signedUrl = await createCloudGalleryReadUrl(blobPath)
+      return new NextResponse(null, {
+        status: 307,
+        headers: {
+          "Cache-Control": "private, no-store",
+          Location: signedUrl,
+        },
+      })
+    }
+
     const imagePath = await getPendingGalleryImagePath(id)
     if (!imagePath) {
       return NextResponse.json({ error: "Submission not found." }, { status: 404 })

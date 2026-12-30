@@ -9,6 +9,10 @@ import {
   submitGalleryImage,
   validateGalleryImage,
 } from "@/lib/gallery"
+import {
+  completeCloudGalleryUploadForRequest,
+  isGalleryCloudMode,
+} from "@/lib/gallery-cloud"
 import { z } from "zod"
 
 export const runtime = "nodejs"
@@ -42,6 +46,73 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  if (isGalleryCloudMode()) {
+    let input: unknown
+    try {
+      input = await request.json()
+    } catch {
+      return NextResponse.json(
+        { error: "The completed upload request must be valid JSON." },
+        { status: 400 },
+      )
+    }
+
+    const parsed = z.object({ id: z.string().uuid() }).strict().safeParse(input)
+    if (!parsed.success) {
+      return NextResponse.json({ error: "A valid upload ID is required." }, { status: 400 })
+    }
+
+    const address =
+      request.headers.get("x-real-ip")?.trim() ||
+      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+      "unknown"
+    try {
+      const result = await completeCloudGalleryUploadForRequest(
+        parsed.data.id,
+        address,
+      )
+      return NextResponse.json(
+        {
+          success: true,
+          remainingToday: result.remainingToday,
+          dailyLimit: galleryDailySubmissionLimit,
+          warning: result.cleanupWarning,
+        },
+        { status: 201 },
+      )
+    } catch (error) {
+      if (error instanceof Error && error.message === "DAILY_LIMIT_REACHED") {
+        return NextResponse.json(
+          { error: "You have reached the limit of 10 image submissions today." },
+          { status: 429 },
+        )
+      }
+      if (error instanceof Error && error.message === "UPLOAD_RESERVATION_NOT_FOUND") {
+        return NextResponse.json(
+          { error: "This upload authorization expired. Please select the image and try again." },
+          { status: 410 },
+        )
+      }
+      console.error("Unable to finalize community gallery upload:", error)
+      return NextResponse.json(
+        {
+          error:
+            error instanceof Error && error.message.includes("storage")
+              ? error.message
+              : "The image uploaded, but the server could not add it to the moderation queue. Please retry or contact the site administrator.",
+        },
+        { status: 500 },
+      )
+    }
+  }
+
+  if (process.env.VERCEL === "1") {
+    return NextResponse.json(
+      { error: "Persistent gallery storage is not configured for this Vercel deployment." },
+      { status: 503 },
+    )
+  }
+
   const contentLengthHeader = request.headers.get("content-length")
   if (contentLengthHeader !== null) {
     const contentLength = Number(contentLengthHeader)
@@ -144,8 +215,33 @@ export async function POST(request: NextRequest) {
       )
     }
     console.error("Unable to save gallery submission:", error)
+    const errorCode =
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      typeof error.code === "string"
+        ? error.code
+        : undefined
+    if (errorCode === "EROFS" || errorCode === "EACCES") {
+      return NextResponse.json(
+        {
+          error:
+            "The server cannot write uploaded images to local storage. Configure a persistent, writable image storage provider before accepting community uploads.",
+        },
+        { status: 503 },
+      )
+    }
+    if (errorCode === "ENOSPC") {
+      return NextResponse.json(
+        { error: "The server has run out of storage space. Please contact the site administrator." },
+        { status: 507 },
+      )
+    }
     return NextResponse.json(
-      { error: "Unable to save your image. Please try again later." },
+      {
+        error:
+          "The server could not save your image. The failure was logged for the site administrator; please try again later.",
+      },
       { status: 500 },
     )
   }

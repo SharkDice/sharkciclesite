@@ -1,6 +1,10 @@
 import { readdir } from "node:fs/promises"
 import path from "node:path"
 import { getApprovedGalleryImages } from "@/lib/gallery"
+import {
+  getGalleryCloudConfigurationError,
+  isGalleryCloudMode,
+} from "@/lib/gallery-cloud"
 import GalleryClient from "./gallery-client"
 
 export const dynamic = "force-dynamic"
@@ -31,7 +35,13 @@ const imageDescriptions: Record<string, string> = {
 export default async function Gallery() {
   const galleryDirectory = path.join(process.cwd(), "public", "gallery")
   const files = await readdir(galleryDirectory)
-  const approvedImages = await getApprovedGalleryImages()
+  const directUploadEnabled = isGalleryCloudMode()
+  const storageConfigurationError = directUploadEnabled
+    ? getGalleryCloudConfigurationError()
+    : undefined
+  const approvedImages = storageConfigurationError
+    ? []
+    : await getApprovedGalleryImages()
   const imageFiles = files.filter((file) => /\.(jpe?g|png|webp|gif)$/i.test(file))
 
   for (const file of imageFiles) {
@@ -69,6 +79,8 @@ export default async function Gallery() {
   return (
     <GalleryClient
       galleryImages={[...communityImages, ...galleryImages]}
+      directUploadEnabled={directUploadEnabled}
+      storageConfigurationError={storageConfigurationError}
     />
   )
 }
