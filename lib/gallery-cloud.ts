@@ -72,6 +72,10 @@ function getMissingConfiguration(): string[] {
   return missing
 }
 
+export function hasGalleryCloudConfiguration(): boolean {
+  return getMissingConfiguration().length === 0
+}
+
 export function getGalleryCloudConfigurationError(): string | undefined {
   const missing = getMissingConfiguration()
   if (missing.length === 0) return undefined

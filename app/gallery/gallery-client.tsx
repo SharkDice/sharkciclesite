@@ -1,6 +1,6 @@
 "use client"
 
-import { ChangeEvent, FormEvent, useState } from "react"
+import { ChangeEvent, FormEvent, useEffect, useState } from "react"
 import Image from "next/image"
 import Link from "next/link"
 import { upload } from "@vercel/blob/client"
@@ -17,6 +17,21 @@ type GalleryImage = {
 }
 
 const maximumImageSize = 25 * 1024 * 1024
+
+function isPublicCommunityImage(
+  image: unknown,
+): image is { id: string; caption: string; username: string } {
+  return (
+    typeof image === "object" &&
+    image !== null &&
+    "id" in image &&
+    typeof image.id === "string" &&
+    "caption" in image &&
+    typeof image.caption === "string" &&
+    "username" in image &&
+    typeof image.username === "string"
+  )
+}
 
 async function readUploadResponse<T>(response: Response): Promise<T> {
   const body = await response.text()
@@ -50,12 +65,73 @@ export default function GalleryClient({
   storageConfigurationError?: string
 }) {
   const [selectedImage, setSelectedImage] = useState<GalleryImage | null>(null)
+  const [communityImages, setCommunityImages] = useState(() =>
+    galleryImages.filter((image) => image.src.startsWith("/api/gallery/images/")),
+  )
+  const [galleryRefreshError, setGalleryRefreshError] = useState("")
   const [showSubmissionForm, setShowSubmissionForm] = useState(false)
   const [caption, setCaption] = useState("")
   const [username, setUsername] = useState("")
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
+
+  useEffect(() => {
+    let disposed = false
+    let refreshing = false
+
+    async function refreshCommunityImages() {
+      if (refreshing) return
+      refreshing = true
+      try {
+        const response = await fetch("/api/gallery/public", { cache: "no-store" })
+        const result: unknown = await response.json()
+        if (!response.ok) {
+          throw new Error("Unable to refresh community gallery images.")
+        }
+        if (!Array.isArray(result) || !result.every(isPublicCommunityImage)) {
+          throw new Error("The community gallery returned an invalid response.")
+        }
+        if (!disposed) {
+          setCommunityImages(
+            result.map((image) => ({
+              src: `/api/gallery/images/${image.id}`,
+              alt: image.caption || "Community-submitted gallery image",
+              caption: image.caption || undefined,
+              submittedBy: image.username || undefined,
+            })),
+          )
+          setGalleryRefreshError("")
+        }
+      } catch (refreshError) {
+        console.error("Unable to refresh community gallery images:", refreshError)
+        if (!disposed) {
+          setGalleryRefreshError(
+            refreshError instanceof Error
+              ? refreshError.message
+              : "Unable to refresh community gallery images.",
+          )
+        }
+      } finally {
+        refreshing = false
+      }
+    }
+
+    function refreshWhenVisible() {
+      if (document.visibilityState === "visible") {
+        void refreshCommunityImages()
+      }
+    }
+
+    void refreshCommunityImages()
+    window.addEventListener("focus", refreshWhenVisible)
+    document.addEventListener("visibilitychange", refreshWhenVisible)
+    return () => {
+      disposed = true
+      window.removeEventListener("focus", refreshWhenVisible)
+      document.removeEventListener("visibilitychange", refreshWhenVisible)
+    }
+  }, [])
 
   function validateSelectedFile(event: ChangeEvent<HTMLInputElement>) {
     setError("")
@@ -200,6 +276,11 @@ export default function GalleryClient({
             {storageConfigurationError}
           </p>
         )}
+        {galleryRefreshError && (
+          <p role="alert" className="mb-6 text-sm text-amber-300">
+            {galleryRefreshError}
+          </p>
+        )}
 
         {showSubmissionForm && (
           <form
@@ -273,7 +354,9 @@ export default function GalleryClient({
         )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {galleryImages.map((image) => (
+          {[...communityImages, ...galleryImages.filter(
+            (image) => !image.src.startsWith("/api/gallery/images/"),
+          )].map((image) => (
             <div
               key={image.src}
               className="overflow-hidden rounded-lg"
