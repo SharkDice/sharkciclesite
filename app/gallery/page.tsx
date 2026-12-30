@@ -1,6 +1,9 @@
 import { readdir } from "node:fs/promises"
 import path from "node:path"
+import { getApprovedGalleryImages } from "@/lib/gallery"
 import GalleryClient from "./gallery-client"
+
+export const dynamic = "force-dynamic"
 
 const imageDescriptions: Record<string, string> = {
   "colosseum.png": "Colosseum",
@@ -28,6 +31,7 @@ const imageDescriptions: Record<string, string> = {
 export default async function Gallery() {
   const galleryDirectory = path.join(process.cwd(), "public", "gallery")
   const files = await readdir(galleryDirectory)
+  const approvedImages = await getApprovedGalleryImages()
   const imageFiles = files.filter((file) => /\.(jpe?g|png|webp|gif)$/i.test(file))
 
   for (const file of imageFiles) {
@@ -53,5 +57,18 @@ export default async function Gallery() {
       }
     })
 
-  return <GalleryClient galleryImages={galleryImages} />
+  const communityImages = [...approvedImages]
+    .sort((first, second) => second.approvedAt.localeCompare(first.approvedAt))
+    .map((image) => ({
+      src: `/api/gallery/images/${image.id}`,
+      alt: image.caption || "Community-submitted gallery image",
+      caption: image.caption || undefined,
+      submittedBy: image.username || undefined,
+    }))
+
+  return (
+    <GalleryClient
+      galleryImages={[...communityImages, ...galleryImages]}
+    />
+  )
 }

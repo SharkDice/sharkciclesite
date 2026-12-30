@@ -25,3 +25,8 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Community gallery uploads are persisted locally by the server.
+/data/gallery-submissions.json
+/data/gallery-submissions/
+/data/gallery-approved/

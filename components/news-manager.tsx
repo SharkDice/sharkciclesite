@@ -237,6 +237,12 @@ export function NewsManager() {
         >
           Open events calendar editor
         </Link>
+        <Link
+          href="/admin/gallery"
+          className="ml-4 mt-3 inline-block text-sm text-cyan-300 underline underline-offset-2 hover:text-cyan-200"
+        >
+          Moderate gallery submissions
+        </Link>
       </header>
 
       {!authenticated ? (
